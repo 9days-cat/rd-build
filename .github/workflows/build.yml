@@ -167,7 +167,7 @@ jobs:
 
       - name: Setup vcpkg
         run: |
-          git clone --depth 1 https://github.com/microsoft/vcpkg /home/runner/vcpkg
+          git clone https://github.com/microsoft/vcpkg /home/runner/vcpkg
           /home/runner/vcpkg/bootstrap-vcpkg.sh -disableMetrics
 
       - name: Install clang for bindgen
