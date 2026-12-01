@@ -10,11 +10,11 @@ jobs:
     timeout-minutes: 150
 
     steps:
-      - name: Checkout RustDesk 1.5.3
+      - name: Checkout RustDesk (patch base commit)
         uses: actions/checkout@v4
         with:
           repository: rustdesk/rustdesk
-          ref: 1.5.3
+          ref: e78e6ab0eeff817f3d429bb238ca72c8975c8210
           submodules: recursive
           path: rd
 
@@ -131,7 +131,7 @@ jobs:
                    };
            
              makeGestures(BuildContext context) {
-PATCH_EOF
+          PATCH_EOF
           git apply -v /tmp/gesture.patch || patch -p1 < /tmp/gesture.patch
 
       - name: Setup Java 17
