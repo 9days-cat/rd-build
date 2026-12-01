@@ -1,0 +1,205 @@
+name: Build RustDesk APK (gesture patch)
+
+on:
+  workflow_dispatch:
+  push:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+
+    steps:
+      - name: Checkout RustDesk 1.5.3
+        uses: actions/checkout@v4
+        with:
+          repository: rustdesk/rustdesk
+          ref: 1.5.3
+          submodules: recursive
+          path: rd
+
+      - name: Apply gesture patch
+        working-directory: rd
+        run: |
+          cat > /tmp/gesture.patch <<'PATCH_EOF'
+          diff --git a/flutter/lib/common/widgets/remote_input.dart b/flutter/lib/common/widgets/remote_input.dart
+          index 1e2daac..c2f4d47 100644
+          --- a/flutter/lib/common/widgets/remote_input.dart
+          +++ b/flutter/lib/common/widgets/remote_input.dart
+          @@ -104,6 +104,20 @@ class _RawTouchGestureDetectorRegionState
+             bool _touchModePanStarted = false;
+             Offset _doubleFinerTapPosition = Offset.zero;
+           
+          +  // Mobile touch gesture tuning: two-finger swipe scrolls the remote, two-finger
+          +  // tap behaves as a right click at the cursor, pinch zooms the remote page via
+          +  // Ctrl+Wheel, and three-finger drag pans the local canvas.
+          +  int _twoFingerStartTs = 0;
+          +  double _twoFingerTravel = 0;
+          +  double _twoFingerScrollIntegral = 0;
+          +  double _pinchZoomIntegral = 0;
+          +
+          +  Future<void> _sendCtrlWheel(int dir) async {
+          +    inputModel.inputKey('VK_CONTROL', down: true);
+          +    await inputModel.scroll(dir);
+          +    inputModel.inputKey('VK_CONTROL', down: false);
+          +  }
+          +
+             // For mouse mode, we need to block the events when the cursor is in a blocked area.
+             // So we need to cache the last tap down position.
+             Offset? _lastTapDownPositionForMouseMode;
+          @@ -452,6 +466,8 @@ class _RawTouchGestureDetectorRegionState
+               if (isNotTouchBasedDevice()) {
+                 return;
+               }
+          +    _twoFingerStartTs = DateTime.now().millisecondsSinceEpoch;
+          +    _twoFingerTravel = 0;
+               if (isSpecialHoldDragActive) {
+                 // Initialize the last focal point to calculate deltas manually.
+                 _lastSpecialHoldDragFocalPoint = d.focalPoint;
+          @@ -487,11 +503,34 @@ class _RawTouchGestureDetectorRegionState
+                               .toJson()));
+                 }
+               } else {
+          -      // mobile
+          -      ffi.canvasModel.updateScale(d.scale / _scale, d.focalPoint);
+          +      // mobile: pinch zooms the remote page (Ctrl+Wheel), two-finger swipe
+          +      // scrolls the remote instead of panning the local canvas.
+          +      final delta = d.focalPointDelta;
+          +      _twoFingerTravel += delta.distance;
+          +      final ratio = _scale == 0 ? 1.0 : d.scale / _scale;
+          +      final pinching = (ratio - 1).abs() > 0.02;
+          +      if (pinching) {
+          +        _pinchZoomIntegral += (ratio - 1) * 8;
+          +        while (_pinchZoomIntegral >= 1) {
+          +          await _sendCtrlWheel(1);
+          +          _pinchZoomIntegral -= 1;
+          +        }
+          +        while (_pinchZoomIntegral <= -1) {
+          +          await _sendCtrlWheel(-1);
+          +          _pinchZoomIntegral += 1;
+          +        }
+          +      } else {
+          +        _twoFingerScrollIntegral += delta.dy / 4;
+          +        while (_twoFingerScrollIntegral >= 1) {
+          +          await inputModel.scroll(1);
+          +          _twoFingerScrollIntegral -= 1;
+          +        }
+          +        while (_twoFingerScrollIntegral <= -1) {
+          +          await inputModel.scroll(-1);
+          +          _twoFingerScrollIntegral += 1;
+          +        }
+          +      }
+                 _scale = d.scale;
+          -      ffi.canvasModel.panX(d.focalPointDelta.dx);
+          -      ffi.canvasModel.panY(d.focalPointDelta.dy);
+               }
+             }
+           
+          @@ -499,6 +538,16 @@ class _RawTouchGestureDetectorRegionState
+               if (isNotTouchBasedDevice()) {
+                 return;
+               }
+          +    if (isMobile) {
+          +      final durationMs =
+          +          DateTime.now().millisecondsSinceEpoch - _twoFingerStartTs;
+          +      if (_twoFingerTravel < 12 && durationMs < 350) {
+          +        // Two-finger tap: right click at the current cursor position.
+          +        _scale = 1;
+          +        await inputModel.tap(MouseButtons.right);
+          +        return;
+          +      }
+          +    }
+               if ((isDesktop || isWebDesktop)) {
+                 if (widget.isCamera) return;
+                 await bind.sessionSendPointer(
+          @@ -520,14 +569,10 @@ class _RawTouchGestureDetectorRegionState
+             get onThreeFingerVerticalDragUpdate => ffi.ffiModel.isPeerAndroid
+                 ? null
+                 : (d) {
+          -          _mouseScrollIntegral += d.delta.dy / 4;
+          -          if (_mouseScrollIntegral > 1) {
+          -            inputModel.scroll(1);
+          -            _mouseScrollIntegral = 0;
+          -          } else if (_mouseScrollIntegral < -1) {
+          -            inputModel.scroll(-1);
+          -            _mouseScrollIntegral = 0;
+          -          }
+          +          // Three-finger drag pans the local canvas; scrolling moved to
+          +          // two-finger swipe.
+          +          ffi.canvasModel.panX(d.delta.dx);
+          +          ffi.canvasModel.panY(d.delta.dy);
+                   };
+           
+             makeGestures(BuildContext context) {
+PATCH_EOF
+          git apply -v /tmp/gesture.patch || patch -p1 < /tmp/gesture.patch
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install NDK r28c
+        run: sdkmanager "ndk;28.0.12433566"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+          cache: true
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install Rust tooling
+        run: |
+          cargo install cargo-ndk --version 3.1.2 --locked
+          cargo install flutter_rust_bridge_codegen --version 1.80.1 --features uuid --locked
+
+      - name: Setup vcpkg
+        run: |
+          git clone --depth 1 https://github.com/microsoft/vcpkg /home/runner/vcpkg
+          /home/runner/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+
+      - name: Install clang for bindgen
+        run: sudo apt-get update && sudo apt-get install -y clang libclang-dev
+
+      - name: Generate flutter_rust_bridge bindings
+        working-directory: rd
+        run: |
+          flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs --dart-output ./flutter/lib/generated_bridge.dart --c-output ./flutter/macos/Runner/bridge_generated.h
+
+      - name: Build native dependencies (vcpkg)
+        working-directory: rd
+        env:
+          VCPKG_ROOT: /home/runner/vcpkg
+          ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/28.0.12433566
+          ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/28.0.12433566
+        run: bash flutter/build_android_deps.sh arm64-v8a
+
+      - name: Build Rust library
+        working-directory: rd
+        env:
+          ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/28.0.12433566
+          ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/28.0.12433566
+        run: cargo ndk --platform 21 --target arm64-v8a --bindgen build --locked --release
+
+      - name: Build APK
+        working-directory: rd/flutter
+        env:
+          ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/28.0.12433566
+        run: flutter build apk --release --target-platform android-arm64
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustdesk-apk
+          path: rd/flutter/build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: error
