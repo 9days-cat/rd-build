@@ -173,6 +173,10 @@ jobs:
       - name: Install clang for bindgen
         run: sudo apt-get update && sudo apt-get install -y clang libclang-dev
 
+      - name: Flutter pub get
+        working-directory: rd/flutter
+        run: flutter pub get
+
       - name: Generate flutter_rust_bridge bindings
         working-directory: rd
         run: |
