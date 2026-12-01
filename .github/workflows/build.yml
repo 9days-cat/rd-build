@@ -142,6 +142,8 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
       - name: Install NDK r28c
         run: sdkmanager "ndk;28.0.12433566"
