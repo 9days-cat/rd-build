@@ -23,10 +23,10 @@ jobs:
         run: |
           cat > /tmp/gesture.patch <<'PATCH_EOF'
           diff --git a/flutter/lib/common/widgets/remote_input.dart b/flutter/lib/common/widgets/remote_input.dart
-          index 1e2daac..1b5cbe9 100644
+          index 1e2daac..caac8f5 100644
           --- a/flutter/lib/common/widgets/remote_input.dart
           +++ b/flutter/lib/common/widgets/remote_input.dart
-          @@ -104,6 +104,26 @@ class _RawTouchGestureDetectorRegionState
+          @@ -104,6 +104,37 @@ class _RawTouchGestureDetectorRegionState
              bool _touchModePanStarted = false;
              Offset _doubleFinerTapPosition = Offset.zero;
            
@@ -39,10 +39,21 @@ jobs:
           +  double _pinchZoomIntegral = 0;
           +
           +  // A one-finger press held for at least this long turns the following move into
-          +  // a left-button drag; a quicker move only moves the cursor.
-          +  static const int _dragHoldMs = 350;
+          +  // a left-button drag; a quicker move only moves the cursor. Both values are
+          +  // editable from the settings page.
+          +  int _dragHoldMs = 1000;
+          +  int _scrollDivisor = 8;
           +  int _oneFingerDownTs = 0;
           +  bool _oneFingerDragMode = false;
+          +
+          +  void _refreshGestureOptions() {
+          +    final h =
+          +        int.tryParse(bind.mainGetLocalOption(key: 'gesture-drag-hold-ms'));
+          +    if (h != null && h >= 200 && h <= 5000) _dragHoldMs = h;
+          +    final d = int.tryParse(
+          +        bind.mainGetLocalOption(key: 'gesture-scroll-divisor'));
+          +    if (d != null && d >= 2 && d <= 32) _scrollDivisor = d;
+          +  }
           +
           +  Future<void> _sendCtrlWheel(int dir) async {
           +    inputModel.inputKey('VK_CONTROL', down: true);
@@ -53,16 +64,29 @@ jobs:
              // For mouse mode, we need to block the events when the cursor is in a blocked area.
              // So we need to cache the last tap down position.
              Offset? _lastTapDownPositionForMouseMode;
-          @@ -140,6 +160,8 @@ class _RawTouchGestureDetectorRegionState
+          @@ -140,6 +171,9 @@ class _RawTouchGestureDetectorRegionState
              onTapDown(TapDownDetails d) async {
                lastDeviceKind = d.kind;
                _lastTapDownGlobalPosition = d.globalPosition;
+          +    _refreshGestureOptions();
           +    _oneFingerDownTs = DateTime.now().millisecondsSinceEpoch;
           +    _oneFingerDragMode = false;
                if (isNotTouchBasedDevice()) {
                  return;
                }
-          @@ -414,6 +436,13 @@ class _RawTouchGestureDetectorRegionState
+          @@ -265,6 +299,11 @@ class _RawTouchGestureDetectorRegionState
+               if (isNotTouchBasedDevice()) {
+                 return;
+               }
+          +    // Mouse mode: long press is reserved for hold-to-drag, right click is a
+          +    // two-finger tap instead.
+          +    if (!handleTouch) {
+          +      return;
+          +    }
+               if (!ffi.ffiModel.isPeerMobile) {
+                 if (handleTouch) {
+                   final isMoved = await ffi.cursorModel
+          @@ -414,6 +453,13 @@ class _RawTouchGestureDetectorRegionState
                if (handleTouch && !_touchModePanStarted) {
                  return;
                }
@@ -76,7 +100,7 @@ jobs:
                // In relative mouse mode, send delta directly without position tracking.
                if (inputModel.relativeMouseMode.value) {
                  await inputModel.sendMobileRelativeMouseMove(d.delta.dx, d.delta.dy);
-          @@ -424,6 +453,10 @@ class _RawTouchGestureDetectorRegionState
+          @@ -424,6 +470,10 @@ class _RawTouchGestureDetectorRegionState
            
              onOneFingerPanEnd(DragEndDetails d) async {
                _touchModePanStarted = false;
@@ -87,7 +111,7 @@ jobs:
                if (isNotTouchBasedDevice()) {
                  return;
                }
-          @@ -444,6 +477,10 @@ class _RawTouchGestureDetectorRegionState
+          @@ -444,6 +494,10 @@ class _RawTouchGestureDetectorRegionState
              // double-click problem on iPad with magic mouse.
              onOneFingerPanCancel() {
                _touchModePanStarted = false;
@@ -98,16 +122,17 @@ jobs:
              }
            
              // scale + pan event
-          @@ -452,6 +489,8 @@ class _RawTouchGestureDetectorRegionState
+          @@ -452,6 +506,9 @@ class _RawTouchGestureDetectorRegionState
                if (isNotTouchBasedDevice()) {
                  return;
                }
           +    _twoFingerStartTs = DateTime.now().millisecondsSinceEpoch;
           +    _twoFingerTravel = 0;
+          +    _refreshGestureOptions();
                if (isSpecialHoldDragActive) {
                  // Initialize the last focal point to calculate deltas manually.
                  _lastSpecialHoldDragFocalPoint = d.focalPoint;
-          @@ -487,11 +526,34 @@ class _RawTouchGestureDetectorRegionState
+          @@ -487,11 +544,34 @@ class _RawTouchGestureDetectorRegionState
                                .toJson()));
                  }
                } else {
@@ -130,7 +155,7 @@ jobs:
           +          _pinchZoomIntegral += 1;
           +        }
           +      } else {
-          +        _twoFingerScrollIntegral += delta.dy / 8;
+          +        _twoFingerScrollIntegral += delta.dy / _scrollDivisor;
           +        while (_twoFingerScrollIntegral >= 1) {
           +          await inputModel.scroll(1);
           +          _twoFingerScrollIntegral -= 1;
@@ -146,7 +171,7 @@ jobs:
                }
              }
            
-          @@ -499,6 +561,16 @@ class _RawTouchGestureDetectorRegionState
+          @@ -499,6 +579,16 @@ class _RawTouchGestureDetectorRegionState
                if (isNotTouchBasedDevice()) {
                  return;
                }
@@ -163,7 +188,7 @@ jobs:
                if ((isDesktop || isWebDesktop)) {
                  if (widget.isCamera) return;
                  await bind.sessionSendPointer(
-          @@ -520,14 +592,10 @@ class _RawTouchGestureDetectorRegionState
+          @@ -520,14 +610,10 @@ class _RawTouchGestureDetectorRegionState
              get onThreeFingerVerticalDragUpdate => ffi.ffiModel.isPeerAndroid
                  ? null
                  : (d) {
@@ -182,6 +207,90 @@ jobs:
                    };
            
              makeGestures(BuildContext context) {
+          @@ -550,7 +636,7 @@ class _RawTouchGestureDetectorRegionState
+                 }),
+                 LongPressGestureRecognizer:
+                     GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
+          -              () => LongPressGestureRecognizer(), (instance) {
+          +              () => LongPressGestureRecognizer(duration: handleTouch ? const Duration(milliseconds: 500) : const Duration(seconds: 5)), (instance) {
+                   instance
+                     ..onLongPressDown = onLongPressDown
+                     ..onLongPressUp = onLongPressUp
+          diff --git a/flutter/lib/mobile/pages/settings_page.dart b/flutter/lib/mobile/pages/settings_page.dart
+          index 7fb7810..44784c1 100644
+          --- a/flutter/lib/mobile/pages/settings_page.dart
+          +++ b/flutter/lib/mobile/pages/settings_page.dart
+          @@ -108,8 +108,20 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
+             var _isUsingPublicServer = false;
+             var _allowAskForNoteAtEndOfConnection = false;
+             var _preventSleepWhileConnected = true;
+          +  var _gestureDragHoldMs = 1000;
+          +  var _gestureScrollDivisor = 8;
+          +  static const List<int> _dragHoldChoices = [500, 800, 1000, 1200, 1500, 2000];
+          +  static const List<int> _scrollChoices = [4, 6, 8, 10, 12, 16];
+           
+             _SettingsState() {
+          +    final hold =
+          +        int.tryParse(bind.mainGetLocalOption(key: 'gesture-drag-hold-ms'));
+          +    _gestureDragHoldMs =
+          +        (hold != null && _dragHoldChoices.contains(hold)) ? hold : 1000;
+          +    final div = int.tryParse(
+          +        bind.mainGetLocalOption(key: 'gesture-scroll-divisor'));
+          +    _gestureScrollDivisor =
+          +        (div != null && _scrollChoices.contains(div)) ? div : 8;
+               _enableAbr = option2bool(
+                   kOptionEnableAbr, bind.mainGetOptionSync(key: kOptionEnableAbr));
+               _denyLANDiscovery = !option2bool(kOptionEnableLanDiscovery,
+          @@ -307,6 +319,41 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
+               ));
+               final List<AbstractSettingsTile> enhancementsTiles = [];
+               final enable2fa = bind.mainHasValid2FaSync();
+          +    final List<AbstractSettingsTile> gestureTiles = [
+          +      SettingsTile(
+          +        title: const Text('拖拽判定（按住多久后算拖拽）'),
+          +        trailing: DropdownButton<int>(
+          +          value: _gestureDragHoldMs,
+          +          underline: const SizedBox.shrink(),
+          +          items: _dragHoldChoices
+          +              .map((e) =>
+          +                  DropdownMenuItem<int>(value: e, child: Text('$e ms')))
+          +              .toList(),
+          +          onChanged: (v) async {
+          +            if (v == null) return;
+          +            await bind.mainSetLocalOption(
+          +                key: 'gesture-drag-hold-ms', value: '$v');
+          +            if (mounted) setState(() => _gestureDragHoldMs = v);
+          +          },
+          +        ),
+          +      ),
+          +      SettingsTile(
+          +        title: const Text('滚轮灵敏度（数值越大越慢）'),
+          +        trailing: DropdownButton<int>(
+          +          value: _gestureScrollDivisor,
+          +          underline: const SizedBox.shrink(),
+          +          items: _scrollChoices
+          +              .map((e) => DropdownMenuItem<int>(value: e, child: Text('$e')))
+          +              .toList(),
+          +          onChanged: (v) async {
+          +            if (v == null) return;
+          +            await bind.mainSetLocalOption(
+          +                key: 'gesture-scroll-divisor', value: '$v');
+          +            if (mounted) setState(() => _gestureScrollDivisor = v);
+          +          },
+          +        ),
+          +      ),
+          +    ];
+               final List<AbstractSettingsTile> tfaTiles = [
+                 SettingsTile.switchTile(
+                   title: Text(translate('enable-2fa-title')),
+          @@ -1038,6 +1085,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
+                       !disabledSettings &&
+                       !outgoingOnly &&
+                       !hideSecuritySettings)
+          +          SettingsSection(title: const Text('触摸手势'), tiles: gestureTiles),
+                     SettingsSection(title: Text('2FA'), tiles: tfaTiles),
+                   if (isAndroid &&
+                       !disabledSettings &&
           PATCH_EOF
           git apply -v /tmp/gesture.patch || patch -p1 < /tmp/gesture.patch
 
