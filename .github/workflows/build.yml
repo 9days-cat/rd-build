@@ -23,10 +23,10 @@ jobs:
         run: |
           cat > /tmp/gesture.patch <<'PATCH_EOF'
           diff --git a/flutter/lib/common/widgets/remote_input.dart b/flutter/lib/common/widgets/remote_input.dart
-          index 1e2daac..c2f4d47 100644
+          index 1e2daac..1b5cbe9 100644
           --- a/flutter/lib/common/widgets/remote_input.dart
           +++ b/flutter/lib/common/widgets/remote_input.dart
-          @@ -104,6 +104,20 @@ class _RawTouchGestureDetectorRegionState
+          @@ -104,6 +104,26 @@ class _RawTouchGestureDetectorRegionState
              bool _touchModePanStarted = false;
              Offset _doubleFinerTapPosition = Offset.zero;
            
@@ -38,6 +38,12 @@ jobs:
           +  double _twoFingerScrollIntegral = 0;
           +  double _pinchZoomIntegral = 0;
           +
+          +  // A one-finger press held for at least this long turns the following move into
+          +  // a left-button drag; a quicker move only moves the cursor.
+          +  static const int _dragHoldMs = 350;
+          +  int _oneFingerDownTs = 0;
+          +  bool _oneFingerDragMode = false;
+          +
           +  Future<void> _sendCtrlWheel(int dir) async {
           +    inputModel.inputKey('VK_CONTROL', down: true);
           +    await inputModel.scroll(dir);
@@ -47,7 +53,52 @@ jobs:
              // For mouse mode, we need to block the events when the cursor is in a blocked area.
              // So we need to cache the last tap down position.
              Offset? _lastTapDownPositionForMouseMode;
-          @@ -452,6 +466,8 @@ class _RawTouchGestureDetectorRegionState
+          @@ -140,6 +160,8 @@ class _RawTouchGestureDetectorRegionState
+             onTapDown(TapDownDetails d) async {
+               lastDeviceKind = d.kind;
+               _lastTapDownGlobalPosition = d.globalPosition;
+          +    _oneFingerDownTs = DateTime.now().millisecondsSinceEpoch;
+          +    _oneFingerDragMode = false;
+               if (isNotTouchBasedDevice()) {
+                 return;
+               }
+          @@ -414,6 +436,13 @@ class _RawTouchGestureDetectorRegionState
+               if (handleTouch && !_touchModePanStarted) {
+                 return;
+               }
+          +    if (!handleTouch &&
+          +        !_oneFingerDragMode &&
+          +        DateTime.now().millisecondsSinceEpoch - _oneFingerDownTs >=
+          +            _dragHoldMs) {
+          +      _oneFingerDragMode = true;
+          +      await inputModel.sendMouse('down', MouseButtons.left);
+          +    }
+               // In relative mouse mode, send delta directly without position tracking.
+               if (inputModel.relativeMouseMode.value) {
+                 await inputModel.sendMobileRelativeMouseMove(d.delta.dx, d.delta.dy);
+          @@ -424,6 +453,10 @@ class _RawTouchGestureDetectorRegionState
+           
+             onOneFingerPanEnd(DragEndDetails d) async {
+               _touchModePanStarted = false;
+          +    if (_oneFingerDragMode) {
+          +      _oneFingerDragMode = false;
+          +      await inputModel.sendMouse('up', MouseButtons.left);
+          +    }
+               if (isNotTouchBasedDevice()) {
+                 return;
+               }
+          @@ -444,6 +477,10 @@ class _RawTouchGestureDetectorRegionState
+             // double-click problem on iPad with magic mouse.
+             onOneFingerPanCancel() {
+               _touchModePanStarted = false;
+          +    if (_oneFingerDragMode) {
+          +      _oneFingerDragMode = false;
+          +      inputModel.sendMouse('up', MouseButtons.left);
+          +    }
+             }
+           
+             // scale + pan event
+          @@ -452,6 +489,8 @@ class _RawTouchGestureDetectorRegionState
                if (isNotTouchBasedDevice()) {
                  return;
                }
@@ -56,7 +107,7 @@ jobs:
                if (isSpecialHoldDragActive) {
                  // Initialize the last focal point to calculate deltas manually.
                  _lastSpecialHoldDragFocalPoint = d.focalPoint;
-          @@ -487,11 +503,34 @@ class _RawTouchGestureDetectorRegionState
+          @@ -487,11 +526,34 @@ class _RawTouchGestureDetectorRegionState
                                .toJson()));
                  }
                } else {
@@ -79,7 +130,7 @@ jobs:
           +          _pinchZoomIntegral += 1;
           +        }
           +      } else {
-          +        _twoFingerScrollIntegral += delta.dy / 4;
+          +        _twoFingerScrollIntegral += delta.dy / 8;
           +        while (_twoFingerScrollIntegral >= 1) {
           +          await inputModel.scroll(1);
           +          _twoFingerScrollIntegral -= 1;
@@ -95,7 +146,7 @@ jobs:
                }
              }
            
-          @@ -499,6 +538,16 @@ class _RawTouchGestureDetectorRegionState
+          @@ -499,6 +561,16 @@ class _RawTouchGestureDetectorRegionState
                if (isNotTouchBasedDevice()) {
                  return;
                }
@@ -112,7 +163,7 @@ jobs:
                if ((isDesktop || isWebDesktop)) {
                  if (widget.isCamera) return;
                  await bind.sessionSendPointer(
-          @@ -520,14 +569,10 @@ class _RawTouchGestureDetectorRegionState
+          @@ -520,14 +592,10 @@ class _RawTouchGestureDetectorRegionState
              get onThreeFingerVerticalDragUpdate => ffi.ffiModel.isPeerAndroid
                  ? null
                  : (d) {
