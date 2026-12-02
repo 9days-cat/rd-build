@@ -195,6 +195,8 @@ jobs:
         env:
           ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/28.0.12433566
           ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/28.0.12433566
+          VCPKG_ROOT: /home/runner/vcpkg
+          LIBCLANG_PATH: /usr/lib/llvm-14/lib
         run: |
           cargo ndk --platform 28 --target aarch64-linux-android --bindgen build --locked --release --features flutter,hwcodec
           mkdir -p flutter/android/app/src/main/jniLibs/arm64-v8a
