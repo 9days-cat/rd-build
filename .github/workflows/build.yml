@@ -217,7 +217,7 @@ jobs:
                      ..onLongPressDown = onLongPressDown
                      ..onLongPressUp = onLongPressUp
           diff --git a/flutter/lib/mobile/pages/settings_page.dart b/flutter/lib/mobile/pages/settings_page.dart
-          index 7fb7810..44784c1 100644
+          index 7fb7810..277c560 100644
           --- a/flutter/lib/mobile/pages/settings_page.dart
           +++ b/flutter/lib/mobile/pages/settings_page.dart
           @@ -108,8 +108,20 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
@@ -283,14 +283,14 @@ jobs:
                final List<AbstractSettingsTile> tfaTiles = [
                  SettingsTile.switchTile(
                    title: Text(translate('enable-2fa-title')),
-          @@ -1038,6 +1085,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
-                       !disabledSettings &&
-                       !outgoingOnly &&
-                       !hideSecuritySettings)
-          +          SettingsSection(title: const Text('触摸手势'), tiles: gestureTiles),
-                     SettingsSection(title: Text('2FA'), tiles: tfaTiles),
-                   if (isAndroid &&
-                       !disabledSettings &&
+          @@ -736,6 +783,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
+               final settings = SettingsList(
+                 sections: [
+                   customClientSection,
+          +        SettingsSection(title: const Text('触摸手势'), tiles: gestureTiles),
+                   if (!bind.isDisableAccount())
+                     SettingsSection(
+                       title: Text(translate('Account')),
           PATCH_EOF
           git apply -v /tmp/gesture.patch || patch -p1 < /tmp/gesture.patch
 
